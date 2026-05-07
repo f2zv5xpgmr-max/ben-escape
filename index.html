@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>ベン君の脱走ゲーム</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Kosugi+Maru&family=Fredoka+One&display=swap');
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{width:100%;height:100%;overflow:hidden;background:#1a1a2e;touch-action:none;}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;font-family:'Kosugi Maru',sans-serif;}
+
+  #hud{
+    width:100%;max-width:480px;
+    display:flex;justify-content:space-between;align-items:center;
+    padding:8px 12px;
+    background:linear-gradient(90deg,#0f3460,#16213e);
+    border-bottom:2px solid #e94560;
+  }
+  #timer-box{
+    font-family:'Fredoka One',cursive;font-size:1.5rem;color:#fff;
+    background:#e94560;border-radius:10px;padding:4px 14px;
+    box-shadow:0 0 12px #e9456080;
+  }
+  #open-box{font-size:0.85rem;color:#a8dadc;text-align:center;line-height:1.4;}
+
+  #canvas-wrap{width:100%;max-width:480px;flex:1;position:relative;overflow:hidden;}
+  canvas{width:100%;height:100%;display:block;}
+
+  #joystick-zone{
+    position:absolute;bottom:16px;left:16px;
+    width:110px;height:110px;
+    background:rgba(255,255,255,0.08);
+    border:2px solid rgba(255,255,255,0.2);
+    border-radius:50%;touch-action:none;
+  }
+  #joystick-knob{
+    position:absolute;width:46px;height:46px;
+    background:radial-gradient(circle,#a8dadc,#457b9d);
+    border-radius:50%;top:50%;left:50%;
+    transform:translate(-50%,-50%);
+    box-shadow:0 2px 12px #000a;pointer-events:none;
+  }
+
+  #overlay{
+    position:fixed;inset:0;background:rgba(0,0,0,0.82);
+    display:flex;align-items:center;justify-content:center;z-index:200;
+  }
+  #modal{
+    background:linear-gradient(145deg,#16213e,#0f3460);
+    border:2px solid #e94560;border-radius:20px;
+    padding:28px 24px;text-align:center;width:86%;max-width:360px;
+    box-shadow:0 0 40px #e9456060;color:#fff;
+  }
+  #modal h2{font-family:'Fredoka One',cursive;font-size:1.8rem;margin-bottom:10px;}
+  #modal p{font-size:0.9rem;color:#a8dadc;line-height:1.7;margin-bottom:20px;}
+  .chars{display:flex;justify-content:center;gap:20px;margin-bottom:16px;}
+  .char-img{width:70px;height:70px;border-radius:50%;object-fit:cover;border:3px solid #e94560;box-shadow:0 0 16px #e9456080;}
+  .char-label{font-size:0.75rem;color:#a8dadc;margin-top:4px;}
+  #start-btn{
+    background:linear-gradient(135deg,#e94560,#c1121f);
+    border:none;color:#fff;font-family:'Fredoka One',cursive;font-size:1.2rem;
+    padding:12px 32px;border-radius:50px;cursor:pointer;
+    box-shadow:0 4px 16px #e9456080;width:100%;
+  }
+  .win-text{color:#4ade80;}
+  .lose-text{color:#f87171;}
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div id="timer-box">⏱ <span id="timer">120</span>秒</div>
+  <div id="open-box">🔓 開いてる出口<br><span id="open-count">0</span>個</div>
+</div>
+
+<div id="canvas-wrap">
+  <canvas id="c"></canvas>
+  <div id="joystick-zone"><div id="joystick-knob"></div></div>
+</div>
+
+<div id="overlay">
+  <div id="modal">
+    <h2>🐾 ベン君の脱走ゲーム</h2>
+    <div class="chars">
+      <div>
+        <img id="ben-thumb" class="char-img" src="ben.jpg" alt="ベン君">
+        <div class="char-label">ベン君（自動）</div>
+      </div>
+      <div>
+        <img id="ryu-thumb" class="char-img" src="ryu.jpg" alt="龍ちゃん">
+        <div class="char-label">龍ちゃん（あなた）</div>
+      </div>
+    </div>
+    <p>龍ちゃんを動かして出口をタップして鍵を閉めよう！<br>
+    鍵は<b>10秒</b>で自動で開くよ。<br>
+    出口に近づくと自動で閉まるよ🔒<br><br>
+    120秒間ベン君を閉じ込めたら<span class="win-text">勝ち！</span><br>
+    ベン君が外に出たら<span class="lose-text">負け…</span></p>
+    <button id="start-btn">ゲームスタート！</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const wrap = document.getElementById('canvas-wrap');
+let W, H;
+function resize(){
+  W = wrap.clientWidth; H = wrap.clientHeight;
+  canvas.width = W; canvas.height = H;
+}
+resize();
+
+// ---- 画像読み込み ----
+const benImg = new Image(); benImg.src = 'ben.jpg';
+const ryuImg = new Image(); ryuImg.src = 'ryu.jpg';
+
+// ---- 間取り ----
+function getLayout(){
+  const mx=W*0.06, my=H*0.04, mw=W*0.88, mh=H*0.88;
+  return {
+    outer:{x:mx,y:my,w:mw,h:mh},
+    walls:[
+      {x1:mx+mw*0.38,y1:my,         x2:mx+mw*0.38,y2:my+mh*0.55},
+      {x1:mx+mw*0.38,y1:my+mh*0.55, x2:mx+mw,     y2:my+mh*0.55},
+      {x1:mx+mw*0.68,y1:my,         x2:mx+mw*0.68,y2:my+mh*0.55},
+    ],
+    exitDefs:[
+      {id:0,px:0.18,py:0,   pw:0.12,ph:0,   side:'top'},
+      {id:1,px:0.50,py:0,   pw:0.10,ph:0,   side:'top'},
+      {id:2,px:0.74,py:0,   pw:0.10,ph:0,   side:'top'},
+      {id:3,px:0,   py:0.22,pw:0,   ph:0.10,side:'left'},
+      {id:4,px:0,   py:0.60,pw:0,   ph:0.10,side:'left'},
+      {id:5,px:1,   py:0.28,pw:0,   ph:0.10,side:'right'},
+      {id:6,px:1,   py:0.70,pw:0,   ph:0.10,side:'right'},
+      {id:7,px:0.22,py:1,   pw:0.12,ph:0,   side:'bottom'},
+      {id:8,px:0.58,py:1,   pw:0.12,ph:0,   side:'bottom'},
+    ]
+  };
+}
+
+function buildExits(layout){
+  const {outer, exitDefs} = layout;
+  const EW = Math.max(16, W*0.04);
+  return exitDefs.map(e => {
+    let x,y,w,h;
+    if(e.side==='top'||e.side==='bottom'){
+      w=e.pw*outer.w; h=EW;
+      x=outer.x+e.px*outer.w-w/2;
+      y=e.side==='top'?outer.y-EW/2:outer.y+outer.h-EW/2;
+    } else {
+      w=EW; h=e.ph*outer.h;
+      x=e.side==='left'?outer.x-EW/2:outer.x+outer.w-EW/2;
+      y=outer.y+e.py*outer.h-h/2;
+    }
+    return {id:e.id,x,y,w,h,side:e.side,locked:true,countdown:0};
+  });
+}
+
+let layout, exits, player, ben;
+let gameRunning=false, gameTime=120, lastTime=null, nextOpenIn=0;
+
+function exitCenter(e){ return {x:e.x+e.w/2,y:e.y+e.h/2}; }
+const LOCK_DIST = 44;
+
+function initGame(){
+  resize();
+  layout = getLayout();
+  exits = buildExits(layout);
+  const {outer}=layout;
+  const r=Math.max(22,Math.min(W,H)*0.05);
+  player={x:outer.x+outer.w*0.55,y:outer.y+outer.h*0.65,r,speed:outer.w*0.52};
+  ben={x:outer.x+outer.w*0.22,y:outer.y+outer.h*0.35,r:r*0.88,
+       speed:outer.w*0.19,targetExit:null,escaped:false};
+  gameTime=120; lastTime=null; nextOpenIn=3;
+}
+
+// ---- ランダム開錠 ----
+function updateRandomOpen(dt){
+  nextOpenIn -= dt;
+  if(nextOpenIn<=0){
+    const locked=exits.filter(e=>e.locked&&e.countdown===0);
+    if(locked.length>0){
+      const pick=locked[Math.floor(Math.random()*locked.length)];
+      pick.locked=false; pick.countdown=0;
+    }
+    nextOpenIn = 3+Math.random()*5;
+  }
+}
+
+// ---- 鍵カウントダウン ----
+function updateExits(dt){
+  for(const e of exits){
+    if(e.locked&&e.countdown>0){
+      e.countdown-=dt;
+      if(e.countdown<=0){e.countdown=0;e.locked=false;}
+    }
+  }
+}
+
+// ---- ジョイスティック ----
+const jZone=document.getElementById('joystick-zone');
+const jKnob=document.getElementById('joystick-knob');
+let jDelta={x:0,y:0},jBase={x:0,y:0};
+const JR=46;
+jZone.addEventListener('touchstart',e=>{
+  e.preventDefault();
+  const t=e.changedTouches[0],r=jZone.getBoundingClientRect();
+  jBase={x:r.left+r.width/2,y:r.top+r.height/2};
+  updateJoy(t);
+},{passive:false});
+jZone.addEventListener('touchmove',e=>{e.preventDefault();updateJoy(e.changedTouches[0]);},{passive:false});
+jZone.addEventListener('touchend',e=>{
+  e.preventDefault();jDelta={x:0,y:0};
+  jKnob.style.transform='translate(-50%,-50%)';
+},{passive:false});
+function updateJoy(t){
+  let dx=t.clientX-jBase.x,dy=t.clientY-jBase.y;
+  const len=Math.hypot(dx,dy);
+  if(len>JR){dx=dx/len*JR;dy=dy/len*JR;}
+  jDelta={x:dx/JR,y:dy/JR};
+  jKnob.style.transform=`translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px))`;
+}
+const keys={};
+document.addEventListener('keydown',e=>keys[e.key]=true);
+document.addEventListener('keyup',e=>keys[e.key]=false);
+
+// ---- タップ施錠 ----
+canvas.addEventListener('touchstart',e=>{
+  if(!gameRunning)return;
+  e.preventDefault();
+  const rect=canvas.getBoundingClientRect();
+  const sx=W/rect.width,sy=H/rect.height;
+  Array.from(e.changedTouches).forEach(t=>{
+    tryLock((t.clientX-rect.left)*sx,(t.clientY-rect.top)*sy);
+  });
+},{passive:false});
+canvas.addEventListener('click',e=>{
+  if(!gameRunning)return;
+  const rect=canvas.getBoundingClientRect();
+  tryLock((e.clientX-rect.left)*(W/rect.width),(e.clientY-rect.top)*(H/rect.height));
+});
+function tryLock(mx,my){
+  for(const ex of exits){
+    const pad=30;
+    if(!ex.locked&&mx>=ex.x-pad&&mx<=ex.x+ex.w+pad&&my>=ex.y-pad&&my<=ex.y+ex.h+pad){
+      doLock(ex); break;
+    }
+  }
+}
+function doLock(ex){
+  ex.locked=true; ex.countdown=10;
+  if(ben.targetExit&&ben.targetExit.id===ex.id) ben.targetExit=null;
+}
+
+// ---- 龍ちゃん移動＋自動施錠 ----
+function movePlayer(dt){
+  let dx=jDelta.x,dy=jDelta.y;
+  if(keys['ArrowLeft']||keys['a']||keys['A']) dx-=1;
+  if(keys['ArrowRight']||keys['d']||keys['D']) dx+=1;
+  if(keys['ArrowUp']||keys['w']||keys['W']) dy-=1;
+  if(keys['ArrowDown']||keys['s']||keys['S']) dy+=1;
+  const len=Math.hypot(dx,dy);
+  if(len>0){dx/=len;dy/=len;}
+  const {outer}=layout;
+  player.x=Math.max(outer.x+player.r,Math.min(outer.x+outer.w-player.r,player.x+dx*player.speed*dt));
+  player.y=Math.max(outer.y+player.r,Math.min(outer.y+outer.h-player.r,player.y+dy*player.speed*dt));
+  // 移動中のみ自動施錠
+  if(len>0.1){
+    for(const ex of exits){
+      if(!ex.locked){
+        const c=exitCenter(ex);
+        if(Math.hypot(player.x-c.x,player.y-c.y)<LOCK_DIST) doLock(ex);
+      }
+    }
+  }
+}
+
+// ---- ベン君AI ----
+function benAI(dt){
+  if(ben.escaped)return;
+  const {outer}=layout;
+  const open=exits.filter(e=>!e.locked);
+  if(open.length===0){
+    ben.targetExit=null;
+  } else if(!ben.targetExit||ben.targetExit.locked){
+    let best=null,bestD=Infinity;
+    for(const e of open){
+      const c=exitCenter(e);
+      const d=Math.hypot(c.x-ben.x,c.y-ben.y);
+      if(d<bestD){bestD=d;best=e;}
+    }
+    ben.targetExit=best;
+  }
+  if(ben.targetExit&&!ben.targetExit.locked){
+    const c=exitCenter(ben.targetExit);
+    const dx=c.x-ben.x,dy=c.y-ben.y,dist=Math.hypot(dx,dy);
+    ben.x+=dx/dist*ben.speed*dt;
+    ben.y+=dy/dist*ben.speed*dt;
+    if(dist<ben.r+8){
+      ben.escaped=true;
+      setTimeout(()=>endGame('lose'),300);
+      return;
+    }
+  } else {
+    ben.x+=(Math.random()-0.5)*60*dt;
+    ben.y+=(Math.random()-0.5)*60*dt;
+    ben.x=Math.max(outer.x+ben.r,Math.min(outer.x+outer.w-ben.r,ben.x));
+    ben.y=Math.max(outer.y+ben.r,Math.min(outer.y+outer.h-ben.r,ben.y));
+  }
+}
+
+// ---- 描画 ----
+function drawCharCircle(img,x,y,r,glowColor){
+  ctx.save();
+  ctx.shadowColor=glowColor;ctx.shadowBlur=22;
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.clip();
+  ctx.drawImage(img,x-r,y-r,r*2,r*2);
+  ctx.restore();
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.strokeStyle=glowColor;ctx.lineWidth=3;ctx.stroke();
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  const {outer,walls}=layout;
+  ctx.fillStyle='#0d1b2a';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#f0e6d3';
+  ctx.beginPath();ctx.roundRect(outer.x,outer.y,outer.w,outer.h,8);ctx.fill();
+  const rooms=[
+    {x:outer.x+1,y:outer.y+1,w:outer.w*0.375,h:outer.h-2,c:'#fff9f0'},
+    {x:outer.x+outer.w*0.385,y:outer.y+1,w:outer.w*0.29,h:outer.h*0.545,c:'#f0f8ff'},
+    {x:outer.x+outer.w*0.685,y:outer.y+1,w:outer.w*0.31,h:outer.h*0.545,c:'#fff0f5'},
+    {x:outer.x+outer.w*0.385,y:outer.y+outer.h*0.555,w:outer.w*0.61,h:outer.h*0.44,c:'#f0fff4'},
+  ];
+  for(const r of rooms){ctx.fillStyle=r.c;ctx.fillRect(r.x,r.y,r.w,r.h);}
+  ctx.strokeStyle='#2d3561';ctx.lineWidth=5;
+  ctx.beginPath();ctx.roundRect(outer.x,outer.y,outer.w,outer.h,8);ctx.stroke();
+  ctx.strokeStyle='#8d99ae';ctx.lineWidth=4;
+  for(const w of walls){ctx.beginPath();ctx.moveTo(w.x1,w.y1);ctx.lineTo(w.x2,w.y2);ctx.stroke();}
+
+  for(const ex of exits){
+    const c=exitCenter(ex);
+    let bg,glow,tc='#fff';
+    if(ex.locked){
+      if(ex.countdown>0){
+        const t=ex.countdown/10;
+        bg=t>0.6?'#facc15':'#f87171';glow=bg+'90';tc='#222';
+      } else {bg='#334155';glow='#33415590';tc='#94a3b8';}
+    } else {bg='#22c55e';glow='#22c55e90';}
+    ctx.shadowColor=glow;ctx.shadowBlur=18;ctx.fillStyle=bg;
+    const pad=7;
+    ctx.beginPath();ctx.roundRect(ex.x-pad,ex.y-pad,ex.w+pad*2,ex.h+pad*2,7);ctx.fill();
+    ctx.shadowBlur=0;
+    const fs=Math.max(11,W*0.026);
+    ctx.font=`bold ${fs}px sans-serif`;
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=tc;
+    if(ex.locked&&ex.countdown>0) ctx.fillText(Math.ceil(ex.countdown)+'s',c.x,c.y);
+    else if(!ex.locked) ctx.fillText('OPEN',c.x,c.y);
+    else ctx.fillText('🔒',c.x,c.y);
+  }
+
+  if(ben.targetExit&&!ben.targetExit.locked&&!ben.escaped){
+    const c=exitCenter(ben.targetExit);
+    ctx.strokeStyle='rgba(251,146,60,0.4)';ctx.lineWidth=2;ctx.setLineDash([6,8]);
+    ctx.beginPath();ctx.moveTo(ben.x,ben.y);ctx.lineTo(c.x,c.y);ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  drawCharCircle(benImg,ben.x,ben.y,ben.r,'#fb923c');
+  drawCharCircle(ryuImg,player.x,player.y,player.r,'#60a5fa');
+
+  document.getElementById('timer').textContent=Math.ceil(gameTime);
+  document.getElementById('open-count').textContent=exits.filter(e=>!e.locked).length;
+}
+
+// ---- ゲームループ ----
+function loop(ts){
+  if(!gameRunning)return;
+  if(!lastTime)lastTime=ts;
+  const dt=Math.min((ts-lastTime)/1000,0.1);
+  lastTime=ts;
+  gameTime-=dt;
+  if(gameTime<=0){endGame('win');return;}
+  updateExits(dt);updateRandomOpen(dt);movePlayer(dt);benAI(dt);draw();
+  requestAnimationFrame(loop);
+}
+
+function endGame(r){
+  gameRunning=false;
+  const overlay=document.getElementById('overlay');
+  const modal=document.getElementById('modal');
+  const btn=`style="border:none;color:#fff;font-family:'Fredoka One',cursive;font-size:1.2rem;padding:12px 32px;border-radius:50px;width:100%;cursor:pointer;margin-top:8px;"`;
+  if(r==='win'){
+    modal.innerHTML=`<h2 class="win-text">🎉 龍ちゃんの勝ち！</h2>
+    <div class="chars"><div><img class="char-img" src="ryu.jpg"><div class="char-label">龍ちゃん</div></div></div>
+    <p>120秒間、ベン君を閉じ込めた！さすが龍ちゃん！🏆</p>
+    <button onclick="location.reload()" ${btn} style="background:linear-gradient(135deg,#4ade80,#16a34a);">もう一度！</button>`;
+  } else {
+    modal.innerHTML=`<h2 class="lose-text">😱 ベン君が脱走！</h2>
+    <div class="chars"><div><img class="char-img" src="ben.jpg"><div class="char-label">ベン君</div></div></div>
+    <p>ベン君が外に出てしまいました…！<br>もう一度チャレンジ！💪</p>
+    <button onclick="location.reload()" ${btn} style="background:linear-gradient(135deg,#e94560,#c1121f);">もう一度！</button>`;
+  }
+  overlay.style.display='flex';
+}
+
+document.getElementById('start-btn').addEventListener('click',()=>{
+  initGame();
+  document.getElementById('overlay').style.display='none';
+  gameRunning=true;
+  requestAnimationFrame(loop);
+});
+
+initGame();draw();
+</script>
+</body>
+</html>
